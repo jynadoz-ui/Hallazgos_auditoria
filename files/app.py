@@ -10,8 +10,9 @@ from checklist_14001 import CAPITULOS, CHECKLIST
 st.set_page_config(page_title="Auditoría ISO 14001:2015", page_icon="🌿", layout="wide")
 
 ESTADOS = ["Sin evaluar", "Cumple", "No cumple", "Observación", "No aplica"]
+SIN_TIPO = "—"
 TIPOS = [
-    "",
+    SIN_TIPO,
     "No conformidad mayor",
     "No conformidad menor",
     "Observación",
@@ -31,7 +32,7 @@ def nuevo_df() -> pd.DataFrame:
                 "Título": titulo,
                 "Requisito / pregunta": pregunta,
                 "Estado": "Sin evaluar",
-                "Tipo de hallazgo": "",
+                "Tipo de hallazgo": SIN_TIPO,
                 "Evidencia": "",
                 "Hallazgo / descripción": "",
             }
@@ -83,7 +84,7 @@ with st.sidebar:
             for it in data["items"]:
                 if it["ID"] in base.index:
                     for c in EDITABLES:
-                        base.at[it["ID"], c] = it.get(c, "")
+                        base.at[it["ID"], c] = it.get(c) or ("Sin evaluar" if c == "Estado" else SIN_TIPO if c == "Tipo de hallazgo" else "")
             st.session_state.df = base
             st.session_state.info = data["info"]
             st.session_state.ultimo_json = up.file_id
@@ -130,7 +131,10 @@ with tab_check:
                     "Hallazgo / descripción": st.column_config.TextColumn(width="large"),
                 },
             )
-            st.session_state.df.loc[edit.index, EDITABLES] = edit[EDITABLES].fillna("")
+            datos = edit[EDITABLES].fillna("")
+            datos["Tipo de hallazgo"] = datos["Tipo de hallazgo"].replace("", SIN_TIPO)
+            datos["Estado"] = datos["Estado"].replace("", "Sin evaluar")
+            st.session_state.df.loc[edit.index, EDITABLES] = datos
 
 df = st.session_state.df
 
@@ -138,13 +142,13 @@ df = st.session_state.df
 with tab_hall:
     hall = df[
         (df["Estado"].isin(["No cumple", "Observación"]))
-        | (df["Tipo de hallazgo"] != "")
+        | (df["Tipo de hallazgo"] != SIN_TIPO)
         | (df["Hallazgo / descripción"].str.strip() != "")
     ]
     st.subheader(f"Hallazgos registrados: {len(hall)}")
     incompletos = hall[
         (hall["Estado"] == "No cumple")
-        & ((hall["Hallazgo / descripción"].str.strip() == "") | (hall["Tipo de hallazgo"] == ""))
+        & ((hall["Hallazgo / descripción"].str.strip() == "") | (hall["Tipo de hallazgo"] == SIN_TIPO))
     ]
     if len(incompletos):
         st.warning(
@@ -160,7 +164,7 @@ with tab_hall:
             use_container_width=True, hide_index=True,
         )
         st.markdown("**Por tipo de hallazgo**")
-        st.bar_chart(hall[hall["Tipo de hallazgo"] != ""]["Tipo de hallazgo"].value_counts())
+        st.bar_chart(hall[hall["Tipo de hallazgo"] != SIN_TIPO]["Tipo de hallazgo"].value_counts())
 
 # ---- Resumen
 with tab_res:
@@ -183,16 +187,15 @@ with tab_res:
         .value_counts().unstack(fill_value=0)
         .reindex(columns=ESTADOS, fill_value=0)
     )
-    resumen["% cumplimiento"] = (
-        resumen["Cumple"] / (resumen["Cumple"] + resumen["No cumple"] + resumen["Observación"]).replace(0, pd.NA) * 100
-    ).round(1)
+    evaluados = (resumen["Cumple"] + resumen["No cumple"] + resumen["Observación"]).astype(float)
+    resumen["% cumplimiento"] = (resumen["Cumple"] / evaluados.where(evaluados > 0) * 100).round(1)
     st.dataframe(resumen, use_container_width=True)
     st.bar_chart(resumen[["Cumple", "No cumple", "Observación", "Sin evaluar"]])
 
 # ---- Exportar
 with tab_exp:
     st.subheader("Exportar informe")
-    hall_exp = df[(df["Estado"].isin(["No cumple", "Observación"])) | (df["Tipo de hallazgo"] != "")]
+    hall_exp = df[(df["Estado"].isin(["No cumple", "Observación"])) | (df["Tipo de hallazgo"] != SIN_TIPO)]
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         pd.DataFrame(
